@@ -33,6 +33,9 @@ jobs:
       - name: Validate benchmark data
         run: python3 scripts/validate_benchmarks.py --html
 
+      - name: Test read-only benchmark discovery
+        run: python3 -m unittest scripts/test_discover_benchmarks.py
+
       - name: Verify README statistics
         run: |
           python3 scripts/update_readme_stats.py /tmp/benchmark-stats.env
