@@ -18,7 +18,7 @@ class CiWorkflowContractTests(unittest.TestCase):
             ["node", "--input-type=module", "-e", """
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-const names = ['ci.yml', 'deploy.yml', 'drawio-export.yml'];
+const names = ['ci.yml', 'deploy.yml', 'drawio-export.yml', 'benchmark-candidates.yml'];
 console.log(JSON.stringify(Object.fromEntries(names.map(name =>
   [name, parse(readFileSync(`.github/workflows/${name}`, 'utf8'))]))));
 """], cwd=ROOT, check=True, capture_output=True, text=True,
@@ -163,6 +163,30 @@ console.log(JSON.stringify(Object.fromEntries(names.map(name =>
         self.assertLess(build_index, job["steps"].index(publisher))
         self.assertNotIn("if", publisher)
         self.assertNotIn("continue-on-error", publisher)
+
+    def test_candidate_workflow_only_uploads_review_files(self):
+        workflow = self.workflows["benchmark-candidates.yml"]
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(set(workflow["on"]), {"workflow_dispatch", "schedule"})
+        self.assertEqual(set(workflow["jobs"]), {"discover"})
+        job = workflow["jobs"]["discover"]
+        self.assertNotIn("permissions", job)
+        steps = job["steps"]
+        checkouts = [s["with"] for s in steps if s.get("uses", "").startswith("actions/checkout@")]
+        self.assertEqual(len(checkouts), 2)
+        self.assertTrue(all(s["persist-credentials"] is False for s in checkouts))
+        self.assertEqual(checkouts[1]["repository"], "joe1chief/awesome-llm-tech-reports")
+        self.assertEqual(checkouts[1]["sparse-checkout"], "/data/catalog.json")
+        commands = "\n".join(s.get("run", "") for s in steps)
+        self.assertIn("git -C _reports rev-parse HEAD", commands)
+        self.assertIn("python3 scripts/discover_benchmarks.py", commands)
+        self.assertNotRegex(commands, r"benchmark:(add|update)|manage_benchmark|--write|git commit|gh pr")
+        self.assertRegex(steps[-1]["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
+        self.assertEqual(steps[-1]["with"]["path"].splitlines(), [
+            "${{ runner.temp }}/benchmark-candidates.json", "${{ runner.temp }}/benchmark-candidates.md",
+        ])
+        self.assert_required_commands(self.workflows["ci.yml"]["jobs"]["validate-data"],
+                                      ["python3 -m unittest scripts/test_discover_benchmarks.py"])
 
     def test_workflows_never_push_back_to_main(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):

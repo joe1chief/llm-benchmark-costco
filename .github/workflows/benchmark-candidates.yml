@@ -1,0 +1,54 @@
+name: Review benchmark candidates
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out Costco
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.11"
+
+      - name: Check out the public Tech Reports catalog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: joe1chief/awesome-llm-tech-reports
+          path: _reports
+          sparse-checkout: /data/catalog.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Generate review files
+        shell: bash
+        run: |
+          test -f _reports/data/catalog.json
+          test ! -L _reports/data/catalog.json
+          commit="$(git -C _reports rev-parse HEAD)"
+          args=(--reports _reports/data/catalog.json --reports-commit "$commit")
+          python3 scripts/discover_benchmarks.py "${args[@]}" > "$RUNNER_TEMP/benchmark-candidates.json"
+          python3 scripts/discover_benchmarks.py "${args[@]}" --format markdown > "$RUNNER_TEMP/benchmark-candidates.md"
+          git diff --exit-code HEAD -- client/public
+
+      - name: Upload review files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: benchmark-candidates
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/benchmark-candidates.json
+            ${{ runner.temp }}/benchmark-candidates.md
